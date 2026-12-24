@@ -9,7 +9,7 @@ interface ContributionModalProps {
   defaultEmail: string;
   defaultAmount: number;
   onClose: () => void;
-  onSubmit: (proof: string) => void;
+  onSubmit: (proof: string) => Promise<void>;
 }
 
 async function compress(file: File) {
@@ -25,7 +25,10 @@ async function compress(file: File) {
     ctx.fillStyle = 'white';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const result = canvas.toDataURL('image/jpeg', 0.82);
+    let result = canvas.toDataURL('image/jpeg', 0.82);
+    for (const quality of [0.68, 0.5, 0.35])
+      if (result.length > 800000) result = canvas.toDataURL('image/jpeg', quality);
+    if (result.length > 800000) throw Error();
     if (!result.startsWith('data:image/')) throw Error();
     return result;
   } finally {
@@ -86,7 +89,8 @@ export function ContributionModal({
             />
           </label>
           <small>
-            Hide sensitive details before uploading. The image stays in this browser until admin review.
+            Hide sensitive details before uploading. Only you and the admin can view the upload. It is
+            removed after review.
           </small>
           {isTestRun && (
             <button
@@ -107,7 +111,18 @@ export function ContributionModal({
               {error}
             </div>
           )}
-          <button className="primary-btn" disabled={busy || !proof} onClick={() => onSubmit(proof)}>
+          <button
+            className="primary-btn"
+            disabled={busy || !proof}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSubmit(proof);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
             {busy ? 'Processing…' : 'Submit ₹' + defaultAmount + ' for admin review'}
           </button>
         </div>

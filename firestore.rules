@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function self(uid) {return request.auth != null && request.auth.uid == uid;}
+  function root(code) {return /databases/$(database)/documents/groups/$(code);}
+  function member(code) {
+   return request.auth != null && exists(/databases/$(database)/documents/groups/$(code)/members/$(request.auth.uid));
+  }
+  function admin(code) {return self(get(root(code)).data.owner);}
+  function text(s,n) {return s is string && s.size()>0 && s.size()<=n;}
+  match /users/{uid}/groups/{code} {
+   allow read: if self(uid);
+   allow create: if self(uid) && request.resource.data.keys().hasOnly(['joined'])
+    && request.resource.data.joined==request.time
+    && existsAfter(/databases/$(database)/documents/groups/$(code)/members/$(uid));
+  }
+  match /groups/{code} {
+   function validSchedule(days){
+    return days is list && days.size()==31 && days.toSet().size()==31
+     && days.hasOnly([2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58,60,62]);
+   }
+   function validGroup(g){
+    return g.keys().hasOnly(['owner','name','goal','schedule']) && self(g.owner)
+      && code.matches('[A-Z2-9]{12}') && text(g.name,60) && text(g.goal,60) && validSchedule(g.schedule);
+   }
+   allow get: if request.auth!=null;
+   allow create: if validGroup(request.resource.data);
+   match /members/{uid} {
+    allow read: if member(code) || self(uid);
+    allow create: if self(uid) && existsAfter(root(code))
+     && request.resource.data.keys().hasOnly(['name','joined'])
+     && text(request.resource.data.name,50) && request.resource.data.joined==request.time;
+   }
+   function pending(uid) {return /databases/$(database)/documents/groups/$(code)/proofs/$(uid);}
+   function entry(id) {return /databases/$(database)/documents/groups/$(code)/entries/$(id);}
+   function open(day,test){
+    return day is int && day<=31 && day>=(test?24:1) &&
+    request.time>=timestamp.date(test?2026:2027,test?12:1,day)-duration.value(330,'m');
+   }
+   match /proofs/{uid} {
+    allow read: if admin(code) || self(uid);
+    allow create: if self(uid) && member(code) && request.resource.data.keys().hasOnly(['image','id'])
+     && text(request.resource.data.image,800000)
+     && getAfter(entry(request.resource.data.id)).data.uid==uid
+     && getAfter(entry(request.resource.data.id)).data.status=='pending'
+     && getAfter(entry(request.resource.data.id)).data.at==request.time;
+    allow delete: if admin(code) && getAfter(entry(resource.data.id)).data.status in ['approved','rejected'];
+   }
+   match /entries/{id} {
+    function submit(e){
+     return self(e.uid) && member(code) && e.keys().hasOnly(['uid','day','test','status','at'])
+      && e.at==request.time && e.status=='pending' && e.test is bool && open(e.day,e.test)
+      && id==e.uid+(e.test?'_dec_':'_jan_')+string(e.day)
+      && !exists(pending(e.uid)) && getAfter(pending(e.uid)).data.id==id
+      && (getAfter(pending(e.uid)).data.image.matches('data:image/jpeg;base64,.*') ||
+       (e.test && getAfter(pending(e.uid)).data.image=='practice'));
+    }
+    function review(e){
+     return admin(code) && resource.data.status=='pending' && e.status in ['approved','rejected']
+      && e.diff(resource.data).affectedKeys().hasOnly(['status','at'])
+      && e.at==request.time && get(pending(e.uid)).data.id==id && !existsAfter(pending(e.uid));
+    }
+    allow read: if member(code);
+    allow create: if submit(request.resource.data);
+    allow update: if (resource.data.status=='rejected' && submit(request.resource.data)) || review(request.resource.data);
+   }
+   match /actions/{id} {
+    function valid(a){
+     return member(code) && a.keys().hasOnly(['kind','actor','target','day','at'])
+      && self(a.actor) && a.at==request.time && open(a.day,false)
+      && exists(/databases/$(database)/documents/groups/$(code)/members/$(a.target))
+      && ((a.kind=='shield' && admin(code) && id in ['shield1','shield2'] &&
+           request.time>=timestamp.date(2027,1,a.day)+duration.value(1110,'m'))
+       || (a.kind=='nudge' && a.actor!=a.target && id=='nudge_'+a.target+'_'+string(a.day)
+           && request.time<timestamp.date(2027,1,a.day)+duration.value(1110,'m')));
+    }
+    allow read: if member(code);
+    allow create: if valid(request.resource.data);
+   }
+  }
+ }
+}

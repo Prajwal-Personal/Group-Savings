@@ -62,35 +62,33 @@ export function getDemonMaxHp(memberCount: number): number {
 export function getApprovedContributions(group: GroupData): Contribution[] {
   const seen = new Set<string>();
   return group.contributions.filter((c) => {
-    const key = c.memberEmail.toLowerCase() + '-' + c.dayIndex;
+    const key = c.memberUid + '-' + c.dayIndex;
     if (c.status !== 'approved' || c.isTestRun || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 }
 
-export function getMemberApprovedContributions(group: GroupData, email: string): Contribution[] {
-  const normalized = email.trim().toLowerCase();
-  return getApprovedContributions(group).filter((c) => c.memberEmail.toLowerCase() === normalized);
+export function getMemberApprovedContributions(group: GroupData, uid: string): Contribution[] {
+  const normalized = uid.trim();
+  return getApprovedContributions(group).filter((c) => c.memberUid === normalized);
 }
 
-export function hasMemberPendingRequest(group: GroupData, email: string): boolean {
-  const normalized = email.trim().toLowerCase();
-  return group.contributions.some(
-    (c) => c.status === 'pending' && c.memberEmail.toLowerCase() === normalized,
-  );
+export function hasMemberPendingRequest(group: GroupData, uid: string): boolean {
+  const normalized = uid.trim();
+  return group.contributions.some((c) => c.status === 'pending' && c.memberUid === normalized);
 }
 
 export function getTileContributionStatus(
   group: GroupData,
-  email: string,
+  uid: string,
   dayKey: string,
   fallbackDayIndex?: number,
 ): 'none' | 'pending' | 'approved' | 'rejected' {
-  const normalized = email.trim().toLowerCase();
+  const normalized = uid.trim();
   // Contributions are prepended newest-first, so first match is the latest attempt
   const matches = group.contributions.filter((c) => {
-    if (c.memberEmail.toLowerCase() !== normalized) return false;
+    if (c.memberUid !== normalized) return false;
     if (c.dayKey) return c.dayKey === dayKey;
     return fallbackDayIndex !== undefined && !c.isTestRun && c.dayIndex === fallbackDayIndex;
   });
@@ -101,8 +99,8 @@ export function getTileContributionStatus(
       : (matches[0]?.status ?? 'none');
 }
 
-export function getMemberApprovedTotal(group: GroupData, email: string): number {
-  return getMemberApprovedContributions(group, email).reduce((sum, c) => sum + c.amount, 0);
+export function getMemberApprovedTotal(group: GroupData, uid: string): number {
+  return getMemberApprovedContributions(group, uid).reduce((sum, c) => sum + c.amount, 0);
 }
 
 export function getSquadApprovedTotal(group: GroupData): number {
@@ -163,11 +161,11 @@ export function isComputerAfter8PM(now: Date): boolean {
 
 export function canApproveContribution(
   contribution: Contribution,
-  actorEmail: string,
-  adminEmail: string,
+  actorUid: string,
+  adminUid: string,
 ): boolean {
   if (contribution.status !== 'pending') return false;
-  return actorEmail.trim().toLowerCase() === adminEmail.trim().toLowerCase();
+  return actorUid.trim() === adminUid.trim();
 }
 
 export function getGoalBlurPx(progressPct: number): number {
@@ -186,26 +184,26 @@ export function getGoalStageLabel(progressPct: number): string {
   return '0–24% Mystery Silhouette';
 }
 
-export function getUnlockedMilestonesForMember(group: GroupData, email: string): LootMilestone[] {
-  const approved = getMemberApprovedContributions(group, email);
+export function getUnlockedMilestonesForMember(group: GroupData, uid: string): LootMilestone[] {
+  const approved = getMemberApprovedContributions(group, uid);
   const count = approved.length;
   const total = approved.reduce((sum, c) => sum + c.amount, 0);
   return MILESTONES.filter((m) => count >= m.requiredTiles && total >= m.requiredAmount);
 }
 
-export function canSubmit(group: GroupData, email: string, day: number, test: boolean, now: Date) {
+export function canSubmit(group: GroupData, uid: string, day: number, test: boolean, now: Date) {
   const unlocked = test ? getUnlockedTestRunCountForDate(now) + 23 : getUnlockedDayCountForDate(now);
   if (
     !Number.isInteger(day) ||
     day < (test ? 24 : 1) ||
     day > unlocked ||
-    !group.members.some((m) => m.email === email) ||
-    hasMemberPendingRequest(group, email)
+    !group.members.some((m) => m.uid === uid) ||
+    hasMemberPendingRequest(group, uid)
   )
     return false;
   const status = getTileContributionStatus(
     group,
-    email,
+    uid,
     test ? 'test-2026-12-' + day : 'jan-' + day,
     test ? undefined : day,
   );
@@ -221,7 +219,7 @@ export function withStreaks(group: GroupData, now: Date): GroupData {
     (m) =>
       new Set([
         ...(m.shieldDays ?? []),
-        ...getMemberApprovedContributions(group, m.email).map((c) => c.dayIndex),
+        ...getMemberApprovedContributions(group, m.uid).map((c) => c.dayIndex),
       ]),
   );
   function streak(covered: (d: number) => boolean) {
@@ -240,7 +238,7 @@ export function withStreaks(group: GroupData, now: Date): GroupData {
       missedDay:
         lastClosed > 0 &&
         !days[i].has(lastClosed) &&
-        getTileContributionStatus(group, m.email, 'jan-' + lastClosed, lastClosed) !== 'pending',
+        getTileContributionStatus(group, m.uid, 'jan-' + lastClosed, lastClosed) !== 'pending',
     })),
   };
 }

@@ -351,3 +351,12 @@
     font-size: clamp(43px, 5vw, 68px);
   }
 }
+
+.saved-group {
+  margin-top: 10px;
+  width: 100%;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  text-align: left;
+  min-height: 44px;
+}

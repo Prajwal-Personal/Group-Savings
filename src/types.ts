@@ -17,12 +17,12 @@ export type GoalPreset = 'goa' | 'dinner' | 'concert' | 'stash';
 
 export interface UserSession {
   name: string;
-  email: string;
+  uid: string;
   groupCode: string;
 }
 
 export interface GroupMember {
-  email: string;
+  uid: string;
   name: string;
   avatar: string;
   color: string;
@@ -43,12 +43,12 @@ export interface Contribution {
   dayIndex: number; // 1..31 (Jan 1..31, 2027) or 24..31 (Dec 24..31, 2026)
   dateLabel: string; // e.g., "Dec 24, 2026" or "Jan 1, 2027"
   memberName: string;
-  memberEmail: string;
+  memberUid: string;
   amount: number;
   proofScreenshot: string; // Data URL of uploaded screenshot
   status: ContributionStatus;
   approvedByName?: string;
-  approvedByEmail?: string;
+  approvedByUid?: string;
   createdAt: string;
 }
 
@@ -74,7 +74,7 @@ export interface LootMilestone {
 export interface GroupData {
   code: string;
   name: string;
-  adminEmail: string;
+  adminUid: string;
   goalName: string;
   goalPreset: GoalPreset;
   /** 31 shuffled AP values (2..62), index 0 = Jan 1, 2027 ... index 30 = Jan 31, 2027 */

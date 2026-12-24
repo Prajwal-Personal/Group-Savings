@@ -50,7 +50,7 @@ describe('SquadStash 2027 Logic', () => {
     const group: GroupData = {
       code: 'TEST27',
       name: 'Test Squad',
-      adminEmail: 'admin@test.com',
+      adminUid: 'admin@test.com',
       goalName: 'Goa Trip',
       goalPreset: 'goa',
       dailySchedule: [...AP_TILES],
@@ -58,8 +58,26 @@ describe('SquadStash 2027 Logic', () => {
       maxShields: 2,
       groupStreak: 0,
       members: [
-        { email: 'admin@test.com', name: 'Admin', avatar: '⚡', color: '#22c55e', streak: 0, missedDay: false, nudgedToday: false, cheeredToday: false },
-        { email: 'b@test.com', name: 'B', avatar: '🦊', color: '#38bdf8', streak: 0, missedDay: false, nudgedToday: false, cheeredToday: false },
+        {
+          uid: 'admin@test.com',
+          name: 'Admin',
+          avatar: '⚡',
+          color: '#22c55e',
+          streak: 0,
+          missedDay: false,
+          nudgedToday: false,
+          cheeredToday: false,
+        },
+        {
+          uid: 'b@test.com',
+          name: 'B',
+          avatar: '🦊',
+          color: '#38bdf8',
+          streak: 0,
+          missedDay: false,
+          nudgedToday: false,
+          cheeredToday: false,
+        },
       ],
       contributions: [
         {
@@ -69,7 +87,7 @@ describe('SquadStash 2027 Logic', () => {
           dayIndex: 24,
           dateLabel: 'Dec 24, 2026',
           memberName: 'B',
-          memberEmail: 'b@test.com',
+          memberUid: 'b@test.com',
           amount: 24,
           proofScreenshot: 'data:image/png;base64,abc',
           status: 'pending',
@@ -108,7 +126,7 @@ describe('SquadStash 2027 Logic', () => {
     const group: GroupData = {
       code: 'TEST27',
       name: 'Test Squad',
-      adminEmail: 'admin@test.com',
+      adminUid: 'admin@test.com',
       goalName: 'Goa Trip',
       goalPreset: 'goa',
       dailySchedule: [...AP_TILES],
@@ -116,8 +134,26 @@ describe('SquadStash 2027 Logic', () => {
       maxShields: 2,
       groupStreak: 0,
       members: [
-        { email: 'admin@test.com', name: 'Admin', avatar: '⚡', color: '#22c55e', streak: 0, missedDay: false, nudgedToday: false, cheeredToday: false },
-        { email: 'b@test.com', name: 'B', avatar: '🦊', color: '#38bdf8', streak: 0, missedDay: false, nudgedToday: false, cheeredToday: false },
+        {
+          uid: 'admin@test.com',
+          name: 'Admin',
+          avatar: '⚡',
+          color: '#22c55e',
+          streak: 0,
+          missedDay: false,
+          nudgedToday: false,
+          cheeredToday: false,
+        },
+        {
+          uid: 'b@test.com',
+          name: 'B',
+          avatar: '🦊',
+          color: '#38bdf8',
+          streak: 0,
+          missedDay: false,
+          nudgedToday: false,
+          cheeredToday: false,
+        },
       ],
       contributions: [
         {
@@ -125,7 +161,7 @@ describe('SquadStash 2027 Logic', () => {
           dayIndex: 1,
           dateLabel: 'Jan 1, 2027',
           memberName: 'B',
-          memberEmail: 'b@test.com',
+          memberUid: 'b@test.com',
           amount: 42,
           proofScreenshot: 'data:image/png;base64,abc',
           status: 'pending',
@@ -140,12 +176,12 @@ describe('SquadStash 2027 Logic', () => {
     expect(getDemonRemainingHp(group)).toBe(1984);
 
     // Non-admin member cannot approve; group admin can
-    expect(canApproveContribution(group.contributions[0], 'b@test.com', group.adminEmail)).toBe(false);
-    expect(canApproveContribution(group.contributions[0], 'admin@test.com', group.adminEmail)).toBe(true);
+    expect(canApproveContribution(group.contributions[0], 'b@test.com', group.adminUid)).toBe(false);
+    expect(canApproveContribution(group.contributions[0], 'admin@test.com', group.adminUid)).toBe(true);
 
     // Once approved by admin, it counts toward total and reduces Demon HP
     group.contributions[0].status = 'approved';
-    group.contributions[0].approvedByEmail = 'admin@test.com';
+    group.contributions[0].approvedByUid = 'admin@test.com';
     expect(getSquadApprovedTotal(group)).toBe(42);
     expect(getMemberApprovedTotal(group, 'b@test.com')).toBe(42);
     expect(getDemonRemainingHp(group)).toBe(1984 - 42);

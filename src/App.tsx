@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Share2,
   PiggyBank,
   CalendarDays,
   FlaskConical,
@@ -15,7 +16,6 @@ import {
   HeartHandshake,
   LogOut,
   Palette,
-  RefreshCw,
   Shield,
   ShieldCheck,
   Volume2,
@@ -48,20 +48,11 @@ import {
   hasMemberPendingRequest,
   isComputerAfter8PM,
 } from './utils/gameLogic';
-import {
-  getGroupByCode,
-  loadSession,
-  loadThemeConfig,
-  saveGroup,
-  saveSession,
-  saveThemeConfig,
-  subscribeToGroupSync,
-} from './utils/groupSync';
+import { loadThemeConfig, saveThemeConfig } from './utils/groupSync';
+import {auth} from './utils/firebase';
+import { watchGroup, submitProof, decide, reactToMember, indiaTime } from './utils/cloud';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { playBossHitSound, playCoinDropSound, playLootUnlockSound, playNudgeSound } from './utils/sound';
-
-function nowTimeLabel(date: Date = new Date()): string {
-  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
 
 const CONFETTI_COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#ec4899', '#8b5cf6', '#facc15'];
 
@@ -74,13 +65,40 @@ interface SubmitTarget {
 }
 
 export default function App() {
-  const [session, setSession] = useState<UserSession | null>(() => loadSession());
-  const [stored, setGroup] = useState<GroupData | null>(() => {
-    const s = loadSession();
-    return s ? getGroupByCode(s.groupCode) : null;
+  const [user, setUser] = useState<User | null>();
+  useEffect(() => onAuthStateChanged(auth, setUser), []);
+  if (user === undefined)
+    return (
+      <main className="welcome" role="status">
+        Connecting to SquadStash…
+      </main>
+    );
+  return <Workspace key={user?.uid ?? 'guest'} user={user} />;
+}
+function Workspace({ user }: { user: User | null }) {
+  const [code, setCode] = useState(() => {
+    try {
+      return user ? (sessionStorage.getItem('squad:' + user.uid) ?? '') : '';
+    } catch {
+      return '';
+    }
   });
-
-  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    if (!user) return;
+    try {
+      if (code) sessionStorage.setItem('squad:' + user.uid, code);
+      else sessionStorage.removeItem('squad:' + user.uid);
+    } catch {
+      /* optional tab preference */
+    }
+  }, [user, code]);
+  const [stored, setGroup] = useState<GroupData | null>(null);
+  const [live, setLive] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const me = stored?.members.find((m) => m.uid === user?.uid);
+  const session: UserSession | null =
+    user && me ? { uid: user.uid, name: me.name, groupCode: code } : null;
+  const [now, setNow] = useState(indiaTime);
   const [themeConfig, setThemeConfig] = useState<ThemeCustomization>(() => loadThemeConfig());
   const [showCustomizer, setShowCustomizer] = useState(false);
   const [confettiKey, setConfettiKey] = useState<number>(0);
@@ -149,20 +167,51 @@ export default function App() {
     };
   }, [submitTarget, showCustomizer, previewImage, activeLootModal]);
 
-  const refreshGroupFromStorage = useCallback(() => {
-    if (!session) return;
-    const latest = getGroupByCode(session.groupCode);
-    setGroup(latest);
-    if (!latest) {
-      setSession(null);
-      setSubmitTarget(null);
-      setPreviewImage(null);
-      setActiveLootModal(null);
-    }
-  }, [session]);
-
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 10000);
+    if (!user || !code) return;
+    return watchGroup(
+      code,
+      user.uid,
+      (data, online) => {
+        setGroup(data);
+        setLive(online);
+      },
+      () => setFailed(true),
+    );
+  }, [user, code]);
+  const previous = useRef<GroupData | null>(null);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = stored;
+    if (!stored || !before || !user) return;
+    if (previewImage && !stored.contributions.some((c) => c.proofScreenshot === previewImage))
+      setPreviewImage(null);
+    for (const c of stored.contributions) {
+      if (!before.contributions.some((old) => old.id === c.id && old.status === 'pending')) continue;
+      if (c.status === 'rejected' && c.memberUid === user.uid)
+        toast('Submission declined. You can try again.');
+      if (c.status !== 'approved') continue;
+      const badges = getUnlockedMilestonesForMember(stored, c.memberUid);
+      const reward =
+        getDemonRemainingHp(stored) === 0
+          ? '🏆 Goal reached!'
+          : badges.length > getUnlockedMilestonesForMember(before, c.memberUid).length
+            ? c.memberName + ' earned ' + badges[badges.length - 1].rewardBadge
+            : '';
+      toast(
+        reward ||
+          (c.isTestRun ? 'Practice approved!' : '₹' + c.amount + ' added to ' + stored.goalName + '!'),
+      );
+      triggerConfetti();
+      playCoinDropSound(soundEnabled);
+      if (!c.isTestRun) {
+        triggerBossHit(c.amount);
+        setTimeout(() => playBossHitSound(soundEnabled), 90);
+      }
+    }
+  }, [stored, user]);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(indiaTime()), 10000);
     return () => clearInterval(timer);
   }, []);
 
@@ -177,33 +226,6 @@ export default function App() {
     root.setAttribute('data-animations', themeConfig.animationsEnabled ? 'on' : 'off');
     saveThemeConfig(themeConfig);
   }, [themeConfig]);
-
-  useEffect(() => {
-    return subscribeToGroupSync(refreshGroupFromStorage);
-  }, [refreshGroupFromStorage]);
-
-  async function updateGroup(updater: (prev: GroupData) => GroupData) {
-    if (!session) return false;
-    const commit = () => {
-      const fresh = getGroupByCode(session.groupCode);
-      if (!fresh) throw Error();
-      const prev = withStreaks(fresh, new Date());
-      const next = updater(prev);
-      if (next === prev) {
-        setGroup(fresh);
-        return false;
-      }
-      saveGroup(next);
-      setGroup(next);
-      return true;
-    };
-    try {
-      return navigator.locks ? await navigator.locks.request('squadstash-groups', commit) : commit();
-    } catch {
-      toast('Could not save. Check your browser storage and try again.');
-      return false;
-    }
-  }
 
   function triggerBossHit(amount: number) {
     setLastDamage(amount);
@@ -228,11 +250,35 @@ export default function App() {
   const bossRemainingHp = useMemo(() => (group ? getDemonRemainingHp(group) : PERSONAL_TARGET), [group]);
 
   const unlockedMilestones = useMemo(
-    () => (group && session ? getUnlockedMilestonesForMember(group, session.email) : []),
+    () => (group && session ? getUnlockedMilestonesForMember(group, session.uid) : []),
     [group, session],
   );
   const unlockedIds = new Set(unlockedMilestones.map((m) => m.id));
 
+  function switchGroup() {
+    setCode('');
+    setGroup(null);
+    setLive(false);
+    setFailed(false);
+    setSquadTab(false);
+    setNotice('');
+    setCopiedCode(false);
+    setSubmitTarget(null);
+    setPreviewImage(null);
+    setActiveLootModal(null);
+  }
+  if (code && (failed || !session || !group))
+    return (
+      <main className="welcome">
+        <section className="auth-card" style={{ margin: 'auto' }}>
+          <h2>{failed ? 'Could not connect' : 'Opening group…'}</h2>
+          <p>{failed ? 'Check your internet connection and try again.' : ''}</p>
+          <button className="pill-btn" onClick={switchGroup}>
+            My groups
+          </button>
+        </section>
+      </main>
+    );
   if (!session || !group) {
     return (
       <>
@@ -241,10 +287,9 @@ export default function App() {
           <div className="bg-orb bg-orb-2" />
         </div>
         <AuthGate
-          onAuthenticated={(newSession) => {
-            saveSession(newSession);
-            setSession(newSession);
-            setGroup(getGroupByCode(newSession.groupCode));
+          user={user}
+          onAuthenticated={(next) => {
+            setCode(next);
             triggerConfetti();
             window.scrollTo(0, 0);
           }}
@@ -261,14 +306,14 @@ export default function App() {
     );
   }
 
-  const adminEmail = (group.adminEmail || group.members[0]?.email || '').toLowerCase();
-  const isAdmin = session.email.trim().toLowerCase() === adminEmail;
-  const adminMember = group.members.find((m) => m.email.toLowerCase() === adminEmail);
+  const adminUid = group.adminUid || group.members[0]?.uid || '';
+  const isAdmin = session.uid.trim() === adminUid;
+  const adminMember = group.members.find((m) => m.uid === adminUid);
 
   const unlockedDayCount = getUnlockedDayCountForDate(now);
   const unlockedTestRunCount = getUnlockedTestRunCountForDate(now);
   const after8PM = isComputerAfter8PM(now);
-  const hasPendingRequest = hasMemberPendingRequest(group, session.email);
+  const hasPendingRequest = hasMemberPendingRequest(group, session.uid);
   const formattedClock = now.toLocaleString([], {
     month: 'short',
     day: 'numeric',
@@ -277,10 +322,10 @@ export default function App() {
     minute: '2-digit',
   });
 
-  const userApprovedList = getMemberApprovedContributions(group, session.email);
-  const userApprovedTotal = getMemberApprovedTotal(group, session.email);
+  const userApprovedList = getMemberApprovedContributions(group, session.uid);
+  const userApprovedTotal = getMemberApprovedTotal(group, session.uid);
   const pendingContributions = group.contributions.filter(
-    (c) => c.status === 'pending' && (isAdmin || c.memberEmail === session.email),
+    (c) => c.status === 'pending' && (isAdmin || c.memberUid === session.uid),
   );
 
   const activeDayIndex = unlockedDayCount > 0 ? unlockedDayCount : 1;
@@ -289,16 +334,17 @@ export default function App() {
 
   const inJanuary = now.getFullYear() === 2027 && now.getMonth() === 0;
   const shieldDay = inJanuary ? unlockedDayCount - 1 : unlockedDayCount;
-  function handleLogout() {
-    saveSession(null);
-    setSquadTab(false);
-    setCopiedCode(false);
-    setConfettiKey(0);
-    setNotice('');
-    setSession(null);
-    setGroup(null);
+  async function share() {
+    try {
+      await navigator.share({
+        title: 'SquadStash',
+        text: 'Join ' + group!.name + ' on SquadStash with code ' + code,
+        url: location.origin,
+      });
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') await handleCopyCode();
+    }
   }
-
   async function handleCopyCode() {
     try {
       await navigator.clipboard.writeText(group!.code);
@@ -309,174 +355,53 @@ export default function App() {
     }
   }
 
+  async function save(work: () => Promise<void>) {
+    if (!navigator.onLine || !live) {
+      toast('Wait for a live connection and try again.');
+      return false;
+    }
+    try {
+      await work();
+      return true;
+    } catch {
+      toast('Update failed. Check the latest group activity and try again.');
+      return false;
+    }
+  }
   async function handleSubmitContribution(proof: string) {
-    if (!submitTarget || !session || !proof) return;
-    const target = submitTarget;
-    const ok = await updateGroup((prev) => {
-      if (!canSubmit(prev, session.email, target.dayIndex, target.isTestRun, new Date())) {
-        setSubmitTarget(null);
-        toast('This day is no longer available.');
-        return prev;
-      }
-      const amount = target.isTestRun ? target.dayIndex : prev.dailySchedule[target.dayIndex - 1];
-      const contribution: Contribution = {
-        ...target,
-        id: crypto.randomUUID(),
-        memberName: session.name,
-        memberEmail: session.email,
-        amount,
-        proofScreenshot: proof,
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      };
-      return {
-        ...prev,
-        contributions: [contribution, ...prev.contributions],
-        feed: [
-          {
-            id: crypto.randomUUID(),
-            type: 'submit',
-            actorName: session.name,
-            message: 'submitted ₹' + amount + ' for ' + target.dateLabel + ' for admin review.',
-            timestamp: nowTimeLabel(),
-          },
-          ...prev.feed.slice(0, 24),
-        ],
-      };
-    });
-    if (ok) {
+    if (!submitTarget || !session || !group) return;
+    const { dayIndex, isTestRun } = submitTarget;
+    if (!canSubmit(group, session.uid, dayIndex, isTestRun, indiaTime())) {
+      setSubmitTarget(null);
+      toast('This day is unavailable.');
+      return;
+    }
+    if (await save(() => submitProof(code, session.uid, dayIndex, isTestRun, proof))) {
       setSubmitTarget(null);
       toast('Submitted for admin review');
       playNudgeSound(soundEnabled);
     }
   }
-
   async function review(c: Contribution, approve: boolean) {
-    if (!session) return;
-    let reward = '';
-    const ok = await updateGroup((prev) => {
-      const item = prev.contributions.find((x) => x.id === c.id);
-      if (!item || !canApproveContribution(item, session.email, prev.adminEmail)) return prev;
-      if (
-        approve &&
-        (item.amount !== (item.isTestRun ? item.dayIndex : prev.dailySchedule[item.dayIndex - 1]) ||
-          getTileContributionStatus(
-            prev,
-            item.memberEmail,
-            item.dayKey ?? 'jan-' + item.dayIndex,
-            item.isTestRun ? undefined : item.dayIndex,
-          ) === 'approved')
-      ) {
-        toast('Invalid amount or duplicate. Reject this submission.');
-        return prev;
-      }
-      const reviewed: Contribution = {
-        ...item,
-        proofScreenshot: '',
-        status: approve ? 'approved' : 'rejected',
-        approvedByName: session.name,
-        approvedByEmail: session.email,
-      };
-      const contributions = prev.contributions.map((x) => (x.id === item.id ? reviewed : x));
-      if (approve && !item.isTestRun) {
-        const next = { ...prev, contributions };
-        const unlocked = getUnlockedMilestonesForMember(next, item.memberEmail);
-        if (getDemonRemainingHp(next) === 0)
-          reward = '🏆 Boss defeated! ' + next.goalName + ' is funded.';
-        else if (unlocked.length > getUnlockedMilestonesForMember(prev, item.memberEmail).length)
-          reward = item.memberName + ' earned ' + unlocked[unlocked.length - 1].rewardBadge;
-      }
-      return {
-        ...prev,
-        contributions,
-        feed: [
-          {
-            id: crypto.randomUUID(),
-            type: approve ? 'approve' : 'reject',
-            actorName: session.name,
-            message:
-              (approve ? 'approved ' : 'rejected ') +
-              item.memberName +
-              '’s ₹' +
-              item.amount +
-              ' for ' +
-              item.dateLabel +
-              '.',
-            timestamp: nowTimeLabel(),
-          },
-          ...prev.feed.slice(0, 24),
-        ],
-      };
-    });
-    if (!ok) return;
-    if (!approve) {
+    if (!isAdmin || !c.proofScreenshot) return;
+    if ((await save(() => decide(code, c, approve))) && !approve)
       toast('Rejected. The member can retry.');
-      return;
-    }
-    triggerConfetti();
-    toast(
-      reward ||
-        (c.isTestRun ? 'Practice complete!' : '₹' + c.amount + ' added to ' + group!.goalName + '!'),
-    );
-    playCoinDropSound(soundEnabled);
-    if (!c.isTestRun) {
-      triggerBossHit(c.amount);
-      setTimeout(() => playBossHitSound(soundEnabled), 90);
-    }
   }
-
-  function handleNudge(memberEmail: string, memberName: string) {
-    playNudgeSound(soundEnabled);
-    updateGroup((prev) =>
-      prev.members.some((m) => m.email === memberEmail && m.nudgedToday)
-        ? prev
-        : {
-            ...prev,
-            members: prev.members.map((m) =>
-              m.email === memberEmail ? { ...m, nudgedToday: true, lastNudgeDay: unlockedDayCount } : m,
-            ),
-            feed: [
-              {
-                id: `nudge-${Date.now()}`,
-                type: 'nudge',
-                actorName: session!.name,
-                message: `nudged ${memberName} to upload today's ${CURRENCY}${todayAmount} proof! 🔔`,
-                timestamp: nowTimeLabel(now),
-              },
-              ...prev.feed.slice(0, 24),
-            ],
-          },
-    );
+  async function action(target: string, kind: 'nudge' | 'shield') {
+    if (!group || !session) return;
+    if (
+      await save(() =>
+        reactToMember(
+          group,
+          session.uid,
+          target,
+          kind,
+          kind === 'shield' ? shieldDay : unlockedDayCount,
+        ),
+      )
+    )
+      playNudgeSound(soundEnabled);
   }
-
-  function handleUseShield(memberEmail: string, memberName: string) {
-    if (group!.shieldsRemaining <= 0) return;
-    playNudgeSound(soundEnabled);
-    updateGroup((prev) =>
-      !prev.shieldsRemaining || !prev.members.some((m) => m.email === memberEmail && m.missedDay)
-        ? prev
-        : {
-            ...prev,
-            shieldsRemaining: prev.shieldsRemaining - 1,
-            members: prev.members.map((m) =>
-              m.email === memberEmail
-                ? { ...m, missedDay: false, shieldDays: [...(m.shieldDays ?? []), shieldDay] }
-                : m,
-            ),
-            feed: [
-              {
-                id: `shield-${Date.now()}`,
-                type: 'shield',
-                actorName: session!.name,
-                message: `used a Shared Streak Shield for ${memberName}! 🛡️`,
-                timestamp: nowTimeLabel(now),
-              },
-              ...prev.feed.slice(0, 24),
-            ],
-          },
-    );
-  }
-
   return (
     <>
       <div className="bg-orbs" aria-hidden="true">
@@ -522,20 +447,29 @@ export default function App() {
                 )}
               </div>
               <div className="brand-sub">
-                Logged in as <strong>{session.name}</strong> ({session.email})
+                Logged in as <strong>{session.name}</strong> ({user?.email})
               </div>
             </div>
           </div>
 
           <div className="topbar-controls">
-            <span className="pill-btn" title="Synced with your computer date & time">
-              <Clock size={14} /> {formattedClock}
+            <span role="status" className={live ? 'badge accent' : 'badge warning'}>
+              {live ? '● Live' : 'Reconnecting…'}
+            </span>
+            <span className="pill-btn" title="India Standard Time">
+              <Clock size={14} /> {formattedClock} IST
             </span>
 
             <button className="pill-btn active" onClick={handleCopyCode} title="Copy Group Invite Code">
               <Copy size={14} /> Code: {group.code} {copiedCode ? '(Copied!)' : ''}
             </button>
 
+            {typeof navigator.share === 'function' && (
+              <button className="pill-btn" onClick={share}>
+                <Share2 size={15} />
+                Share invite
+              </button>
+            )}
             <button
               className="pill-btn active"
               onClick={() => setShowCustomizer(true)}
@@ -552,19 +486,18 @@ export default function App() {
               {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
             </button>
 
+            <button className="pill-btn" onClick={switchGroup}>
+              <UsersRound size={15} />
+              My groups
+            </button>
             <button
               className="pill-btn"
               onClick={() => {
-                refreshGroupFromStorage();
-                toast('Refreshed from this browser');
+                switchGroup();
+                void signOut(auth);
               }}
-              title="Sync group state"
             >
-              <RefreshCw size={15} /> Sync
-            </button>
-
-            <button className="pill-btn" onClick={handleLogout} title="Switch user or group">
-              <LogOut size={15} /> Switch profile
+              <LogOut size={15} /> Sign out
             </button>
           </div>
         </header>
@@ -664,7 +597,7 @@ export default function App() {
               <div className="tile-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
                 {TEST_RUN_SCHEDULE.map((t, idx) => {
                   const isRevealed = idx + 1 <= unlockedTestRunCount;
-                  const status = getTileContributionStatus(group, session.email, t.dayKey);
+                  const status = getTileContributionStatus(group, session.uid, t.dayKey);
                   const isApproved = status === 'approved';
                   const isPending = status === 'pending';
                   const isRejected = status === 'rejected';
@@ -742,7 +675,7 @@ export default function App() {
                 {unlockedDayCount > 0 ? (
                   <button
                     className="pill-btn active"
-                    disabled={!canSubmit(group, session.email, activeDayIndex, false, now)}
+                    disabled={!canSubmit(group, session.uid, activeDayIndex, false, now)}
                     onClick={() =>
                       setSubmitTarget({
                         dayKey: `jan-${activeDayIndex}`,
@@ -755,7 +688,7 @@ export default function App() {
                   >
                     {getTileContributionStatus(
                       group,
-                      session.email,
+                      session.uid,
                       'jan-' + activeDayIndex,
                       activeDayIndex,
                     ) === 'approved'
@@ -792,8 +725,7 @@ export default function App() {
                   </span>
                 ) : (
                   <span>
-                    ⏳ Synced to computer date ({formattedClock}). Main tiles unlock on{' '}
-                    <strong>Jan 1, 2027</strong>.
+                    ⏳ India time ({formattedClock}). Main tiles unlock on <strong>Jan 1, 2027</strong>.
                   </span>
                 )}
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>
@@ -806,7 +738,7 @@ export default function App() {
                   const dayNum = idx + 1;
                   const dayKey = `jan-${dayNum}`;
                   const isRevealed = dayNum <= unlockedDayCount;
-                  const status = getTileContributionStatus(group, session.email, dayKey, dayNum);
+                  const status = getTileContributionStatus(group, session.uid, dayKey, dayNum);
                   const isApproved = status === 'approved';
                   const isPending = status === 'pending';
                   const isRejected = status === 'rejected';
@@ -879,7 +811,7 @@ export default function App() {
               </div>
 
               <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: 10 }}>
-                Group Admin: <strong>{adminMember?.name ?? adminEmail}</strong> (
+                Group Admin: <strong>{adminMember?.name ?? adminUid}</strong> (
                 {isAdmin ? 'You' : 'Creator'})
               </div>
 
@@ -890,7 +822,7 @@ export default function App() {
               ) : (
                 <div className="member-list">
                   {pendingContributions.map((c) => {
-                    const canAct = canApproveContribution(c, session.email, adminEmail);
+                    const canAct = canApproveContribution(c, session.uid, adminUid);
                     return (
                       <div key={c.id} className="approval-card">
                         <div
@@ -903,11 +835,11 @@ export default function App() {
                         >
                           <div>
                             <strong style={{ fontSize: '0.9rem' }}>
-                              {c.memberName}{' '}
+                              {c.memberName} · {c.memberUid.slice(0, 5)}{' '}
                               {c.isTestRun && <span className="badge">Test Run • 0 DMG</span>}
                             </strong>
                             <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                              {c.memberEmail} • {c.dateLabel}
+                              {c.dateLabel}
                             </div>
                           </div>
                           <span className="badge warning">
@@ -916,32 +848,44 @@ export default function App() {
                           </span>
                         </div>
 
-                        <img
-                          src={c.proofScreenshot}
-                          alt={`Proof by ${c.memberName}`}
-                          className="approval-thumb"
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') setPreviewImage(c.proofScreenshot);
-                          }}
-                          onClick={() => setPreviewImage(c.proofScreenshot)}
-                          title="Click to enlarge proof screenshot"
-                        />
+                        {!c.proofScreenshot ? (
+                          <p>Loading proof…</p>
+                        ) : (
+                          <img
+                            src={c.proofScreenshot}
+                            alt={`Proof by ${c.memberName}`}
+                            className="approval-thumb"
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') setPreviewImage(c.proofScreenshot);
+                            }}
+                            onClick={() => setPreviewImage(c.proofScreenshot)}
+                            title="Click to enlarge proof screenshot"
+                          />
+                        )}
 
                         {canAct ? (
                           <div className="member-actions">
-                            <button className="action-btn shield" onClick={() => review(c, true)}>
+                            <button
+                              className="action-btn shield"
+                              disabled={!live || !c.proofScreenshot}
+                              onClick={() => review(c, true)}
+                            >
                               <ShieldCheck size={13} /> Accept ({CURRENCY}
                               {c.amount})
                             </button>
-                            <button className="action-btn nudge" onClick={() => review(c, false)}>
+                            <button
+                              className="action-btn nudge"
+                              disabled={!live || !c.proofScreenshot}
+                              onClick={() => review(c, false)}
+                            >
                               <XCircle size={13} /> Reject
                             </button>
                           </div>
                         ) : (
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                            ⏳ Awaiting Group Admin ({adminMember?.name ?? adminEmail}) to accept or
+                            ⏳ Awaiting Group Admin ({adminMember?.name ?? adminUid}) to accept or
                             reject.
                           </div>
                         )}
@@ -989,23 +933,23 @@ export default function App() {
 
               <div className="member-list">
                 {group.members.map((m) => {
-                  const approvedTotal = getMemberApprovedTotal(group, m.email);
+                  const approvedTotal = getMemberApprovedTotal(group, m.uid);
                   const pct = Math.min(100, Math.floor((approvedTotal / PERSONAL_TARGET) * 100));
-                  const isSelf = m.email.toLowerCase() === session.email.toLowerCase();
-                  const isMemberAdmin = m.email.toLowerCase() === adminEmail;
-                  const pending = hasMemberPendingRequest(group, m.email);
+                  const isSelf = m.uid === session.uid;
+                  const isMemberAdmin = m.uid === adminUid;
+                  const pending = hasMemberPendingRequest(group, m.uid);
                   const approvedToday =
                     unlockedDayCount > 0 &&
                     group.contributions.some(
                       (c) =>
                         !c.isTestRun &&
                         c.dayIndex === unlockedDayCount &&
-                        c.memberEmail.toLowerCase() === m.email.toLowerCase() &&
+                        c.memberUid === m.uid &&
                         c.status === 'approved',
                     );
 
                   return (
-                    <div key={m.email} className="member-card">
+                    <div key={m.uid} className="member-card">
                       <div className="member-top">
                         <div className="member-info">
                           <div className="member-avatar">{m.avatar}</div>
@@ -1019,7 +963,7 @@ export default function App() {
                                 gap: 6,
                               }}
                             >
-                              {m.name} {isSelf && '(You)'}
+                              {m.name} · {m.uid.slice(0, 5)} {isSelf && '(You)'}
                               {isMemberAdmin && (
                                 <span
                                   className="badge accent"
@@ -1061,7 +1005,7 @@ export default function App() {
                             <button
                               className={`action-btn ${after8PM ? 'nudge' : ''}`}
                               disabled={m.nudgedToday}
-                              onClick={() => handleNudge(m.email, m.name)}
+                              onClick={() => action(m.uid, 'nudge')}
                             >
                               <BellRing size={12} />
                               {m.nudgedToday ? 'Nudged' : after8PM ? 'Nudge (8PM+)' : 'Nudge'}
@@ -1072,7 +1016,7 @@ export default function App() {
                             <button
                               className="action-btn shield"
                               disabled={group.shieldsRemaining <= 0}
-                              onClick={() => handleUseShield(m.email, m.name)}
+                              onClick={() => action(m.uid, 'shield')}
                             >
                               <HeartHandshake size={12} /> Protect Jan {shieldDay}
                             </button>
@@ -1129,7 +1073,7 @@ export default function App() {
                 <h2 className="card-title">
                   <Activity size={19} /> Squad activity
                 </h2>
-                <span className="badge">This browser</span>
+                <span className="badge">{live ? 'Live' : 'Reconnecting…'}</span>
               </div>
 
               <div className="feed-list">
@@ -1152,7 +1096,7 @@ export default function App() {
             isTestRun={submitTarget.isTestRun}
             dateLabel={submitTarget.dateLabel}
             defaultName={session.name}
-            defaultEmail={session.email}
+            defaultEmail={user?.email ?? ''}
             defaultAmount={submitTarget.amount}
             onClose={() => setSubmitTarget(null)}
             onSubmit={handleSubmitContribution}
