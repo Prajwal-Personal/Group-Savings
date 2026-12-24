@@ -19,11 +19,9 @@ import {
 import { AuthGate } from './components/AuthGate';
 import { BossCard } from './components/BossCard';
 import { ContributionModal } from './components/ContributionModal';
-import { GoalArtwork } from './components/GoalArtwork';
 import { ThemeCustomizer } from './components/ThemeCustomizer';
 import {
   Contribution,
-  GoalPreset,
   GroupData,
   LootMilestone,
   ThemeCustomization,
@@ -37,8 +35,6 @@ import {
   canApproveContribution,
   getDemonMaxHp,
   getDemonRemainingHp,
-  getGoalBlurPx,
-  getGoalStageLabel,
   getJan2027DateLabel,
   getMemberApprovedContributions,
   getMemberApprovedTotal,
@@ -65,13 +61,6 @@ import {
   playLootUnlockSound,
   playNudgeSound,
 } from './utils/sound';
-
-const GOAL_PRESETS: { id: GoalPreset; label: string; defaultName: string }[] = [
-  { id: 'goa', label: '🏖️ Goa Trip', defaultName: 'Goa Trip Fund' },
-  { id: 'dinner', label: '🍽️ Dinner', defaultName: 'Weekend Dinner' },
-  { id: 'concert', label: '🎤 Concert', defaultName: 'Concert Tickets' },
-  { id: 'stash', label: '🏦 Stash', defaultName: 'Squad Emergency Stash' },
-];
 
 function nowTimeLabel(date: Date = new Date()): string {
   return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -125,6 +114,7 @@ export default function App() {
     root.style.setProperty('--bg-2', themeConfig.bg2);
     root.style.setProperty('--accent', themeConfig.accent);
     root.style.setProperty('--accent-2', themeConfig.accent2);
+    root.setAttribute('data-mode', themeConfig.isDark ? 'dark' : 'light');
     root.setAttribute('data-card-style', themeConfig.cardStyle);
     root.setAttribute('data-animations', themeConfig.animationsEnabled ? 'on' : 'off');
     saveThemeConfig(themeConfig);
@@ -162,8 +152,6 @@ export default function App() {
     [group]
   );
   const bossRemainingHp = useMemo(() => (group ? getDemonRemainingHp(group) : PERSONAL_TARGET), [group]);
-  const squadProgressPct = demonMaxHp > 0 ? Math.min(100, Math.round((squadTotalSaved / demonMaxHp) * 100)) : 0;
-  const goalBlurPx = getGoalBlurPx(squadProgressPct);
 
   const unlockedMilestones = useMemo(
     () => (group && session ? getUnlockedMilestonesForMember(group, session.email) : []),
@@ -437,8 +425,8 @@ export default function App() {
             <Copy size={14} /> Code: {group.code} {copiedCode ? '(Copied!)' : ''}
           </button>
 
-          <button className="pill-btn" onClick={() => setShowCustomizer(true)}>
-            <Palette size={15} /> Customize
+          <button className="pill-btn active" onClick={() => setShowCustomizer(true)} title="Customize colors & background">
+            <Palette size={15} /> Customize Colors
           </button>
 
           <button className="pill-btn" onClick={() => setSoundEnabled((s) => !s)}>
@@ -455,7 +443,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Hero Row */}
+      {/* Hero Row: Squad Demon Boss */}
       <section className="hero-grid">
         <BossCard
           currency={CURRENCY}
@@ -466,58 +454,6 @@ export default function App() {
           lastDamage={lastDamage}
           isHit={bossHit}
         />
-
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">🎯 Shared Goal Visualizer</h2>
-            <span className="badge accent">{squadProgressPct}% Funded</span>
-          </div>
-
-          <div className="goal-frame">
-            <GoalArtwork preset={group.goalPreset} blurPx={goalBlurPx} />
-            <div className="goal-overlay">
-              <input
-                className="goal-input"
-                value={group.goalName}
-                onChange={(e) => updateGroup((prev) => ({ ...prev, goalName: e.target.value }))}
-                aria-label="Shared goal name"
-              />
-              <div style={{ fontSize: '0.76rem', color: '#e2e8f0', marginTop: 4 }}>
-                {getGoalStageLabel(squadProgressPct)}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-            {GOAL_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                className={`action-btn ${group.goalPreset === p.id ? 'shield' : ''}`}
-                onClick={() =>
-                  updateGroup((prev) => ({
-                    ...prev,
-                    goalPreset: p.id,
-                    goalName: p.defaultName,
-                  }))
-                }
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="milestone-pills">
-            {[25, 50, 75, 100].map((pct) => (
-              <div
-                key={pct}
-                className={`milestone-pill ${squadProgressPct >= pct ? 'reached' : ''}`}
-              >
-                {squadProgressPct >= pct ? '✓ ' : ''}
-                {pct}%
-              </div>
-            ))}
-          </div>
-        </div>
       </section>
 
       {/* Main Workspace */}

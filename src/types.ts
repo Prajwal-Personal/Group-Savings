@@ -1,9 +1,10 @@
-export type AppTheme = 'cloud' | 'mint' | 'peach' | 'lavender' | 'sky' | 'sand';
+export type AppTheme = 'cloud' | 'mint' | 'peach' | 'lavender' | 'sky' | 'sand' | 'midnight';
 
 export type CardStyle = 'paper' | 'glass';
 
 export interface ThemeCustomization {
   preset: AppTheme;
+  isDark?: boolean;
   bg1: string;
   bg2: string;
   accent: string;
