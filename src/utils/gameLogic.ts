@@ -22,8 +22,8 @@ export const MILESTONES: LootMilestone[] = [
     requiredTiles: 20,
     requiredAmount: 420,
     rewardBadge: '🛡️ Halfway Hero',
-    rewardPerk: 'Unlocks Sunset Goa Theme + Coffee Treat Pool Perk',
-    unlockedTheme: 'sunset',
+    rewardPerk: 'Unlocks Peach Sunset Theme + Coffee Treat Pool Perk',
+    unlockedTheme: 'peach',
   },
   {
     id: 'day31',
@@ -32,8 +32,8 @@ export const MILESTONES: LootMilestone[] = [
     requiredTiles: 31,
     requiredAmount: 992,
     rewardBadge: '👑 AP Master Trophy',
-    rewardPerk: '1.25x Next-Month Multiplier + Midnight Gold Theme',
-    unlockedTheme: 'gold',
+    rewardPerk: '1.25x Next-Month Multiplier + Warm Sand Gold Theme',
+    unlockedTheme: 'sand',
   },
 ];
 

@@ -1,0 +1,9 @@
+{
+  "name": "SquadStash 2027 — Gamified Group Savings",
+  "short_name": "SquadStash",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f0fdf4",
+  "theme_color": "#10b981",
+  "description": "Gamified 31-day arithmetic progression group savings web app with admin proof verification."
+}

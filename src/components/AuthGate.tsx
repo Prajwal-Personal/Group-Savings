@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { KeyRound, LogIn, PlusCircle } from 'lucide-react';
+import { KeyRound, LogIn, Palette, PlusCircle } from 'lucide-react';
 import { UserSession } from '../types';
 import { createGroupWithMember, joinGroupWithCode } from '../utils/groupSync';
 
 interface AuthGateProps {
   onAuthenticated: (session: UserSession) => void;
+  onOpenCustomizer: () => void;
 }
 
-export function AuthGate({ onAuthenticated }: AuthGateProps) {
-  const [tab, setTab] = useState<'join' | 'create'>('join');
+export function AuthGate({ onAuthenticated, onOpenCustomizer }: AuthGateProps) {
+  const [tab, setTab] = useState<'create' | 'join'>('create');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [groupCode, setGroupCode] = useState('');
@@ -59,31 +60,23 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
   return (
     <div className="auth-shell">
       <div className="auth-card">
-        <div className="brand" style={{ marginBottom: 18 }}>
-          <div className="brand-badge">₹</div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: '1.4rem' }}>SquadStash 2027</h1>
-            <div className="brand-sub">
-              Jan 1 – Jan 31, 2027 • 1 Random INR Tile/Day • Peer-Verified
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 18 }}>
+          <div className="brand">
+            <div className="brand-badge">₹</div>
+            <div>
+              <h1 style={{ margin: 0, fontSize: '1.35rem' }}>SquadStash 2027</h1>
+              <div className="brand-sub">
+                Dec 24–31 Test Runs • Jan 1–31, 2027 • INR
+              </div>
             </div>
           </div>
+
+          <button type="button" className="pill-btn" onClick={onOpenCustomizer} title="Customize light colors">
+            <Palette size={15} /> Colors
+          </button>
         </div>
 
         <div className="mode-tabs" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 16 }}>
-          <button
-            type="button"
-            className={`mode-tab ${tab === 'join' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('join');
-              setError(null);
-            }}
-          >
-            <div className="mode-tab-title">
-              <KeyRound size={15} /> Join via Group Code
-            </div>
-            <div className="mode-tab-desc">Enter your squad&apos;s invite code</div>
-          </button>
-
           <button
             type="button"
             className={`mode-tab ${tab === 'create' ? 'active' : ''}`}
@@ -93,9 +86,23 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
             }}
           >
             <div className="mode-tab-title">
-              <PlusCircle size={15} /> Create New Group
+              <PlusCircle size={15} /> Create Group
             </div>
-            <div className="mode-tab-desc">Generate a new group code</div>
+            <div className="mode-tab-desc">You become Group Admin</div>
+          </button>
+
+          <button
+            type="button"
+            className={`mode-tab ${tab === 'join' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('join');
+              setError(null);
+            }}
+          >
+            <div className="mode-tab-title">
+              <KeyRound size={15} /> Join via Code
+            </div>
+            <div className="mode-tab-desc">Enter your squad&apos;s code</div>
           </button>
         </div>
 
@@ -130,7 +137,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
               <input
                 className="field-input"
                 type="text"
-                placeholder="e.g., SQUAD27"
+                placeholder="e.g., GOA1234"
                 value={groupCode}
                 onChange={(e) => setGroupCode(e.target.value.toUpperCase())}
                 required
@@ -143,7 +150,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                 <input
                   className="field-input"
                   type="text"
-                  placeholder="e.g., College Hostel Squad"
+                  placeholder="e.g., Goa 2027 Squad"
                   value={groupName}
                   onChange={(e) => setGroupName(e.target.value)}
                   required
@@ -167,7 +174,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
 
           <button type="submit" className="primary-btn">
             <LogIn size={16} />
-            {tab === 'join' ? 'Login & Join Group' : 'Create Group & Get Code'}
+            {tab === 'create' ? 'Create Group & Get Code' : 'Login & Join Group'}
           </button>
         </form>
       </div>

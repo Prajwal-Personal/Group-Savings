@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Shield,
   ShieldCheck,
-  Sparkles,
   Volume2,
   VolumeX,
   XCircle,
@@ -21,12 +20,13 @@ import { AuthGate } from './components/AuthGate';
 import { BossCard } from './components/BossCard';
 import { ContributionModal } from './components/ContributionModal';
 import { GoalArtwork } from './components/GoalArtwork';
+import { ThemeCustomizer } from './components/ThemeCustomizer';
 import {
-  AppTheme,
   Contribution,
   GoalPreset,
   GroupData,
   LootMilestone,
+  ThemeCustomization,
   UserSession,
 } from './types';
 import {
@@ -53,8 +53,10 @@ import {
 import {
   getGroupByCode,
   loadSession,
+  loadThemeConfig,
   saveGroup,
   saveSession,
+  saveThemeConfig,
   subscribeToGroupSync,
 } from './utils/groupSync';
 import {
@@ -71,16 +73,11 @@ const GOAL_PRESETS: { id: GoalPreset; label: string; defaultName: string }[] = [
   { id: 'stash', label: '🏦 Stash', defaultName: 'Squad Emergency Stash' },
 ];
 
-const THEME_LABELS: Record<AppTheme, string> = {
-  arcade: 'Midnight Arcade',
-  mint: 'Mint Ledger',
-  sunset: 'Sunset Goa',
-  gold: 'Midnight Gold',
-};
-
 function nowTimeLabel(date: Date = new Date()): string {
   return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
+
+const CONFETTI_COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#ec4899', '#8b5cf6', '#facc15'];
 
 interface SubmitTarget {
   dayKey: string;
@@ -98,7 +95,9 @@ export default function App() {
   });
 
   const [now, setNow] = useState<Date>(() => new Date());
-  const [theme, setTheme] = useState<AppTheme>('arcade');
+  const [themeConfig, setThemeConfig] = useState<ThemeCustomization>(() => loadThemeConfig());
+  const [showCustomizer, setShowCustomizer] = useState(false);
+  const [confettiKey, setConfettiKey] = useState<number>(0);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [bossHit, setBossHit] = useState(false);
   const [lastDamage, setLastDamage] = useState<number | null>(null);
@@ -121,8 +120,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+    const root = document.documentElement;
+    root.style.setProperty('--bg-1', themeConfig.bg1);
+    root.style.setProperty('--bg-2', themeConfig.bg2);
+    root.style.setProperty('--accent', themeConfig.accent);
+    root.style.setProperty('--accent-2', themeConfig.accent2);
+    root.setAttribute('data-card-style', themeConfig.cardStyle);
+    root.setAttribute('data-animations', themeConfig.animationsEnabled ? 'on' : 'off');
+    saveThemeConfig(themeConfig);
+  }, [themeConfig]);
 
   useEffect(() => {
     return subscribeToGroupSync(refreshGroupFromStorage);
@@ -144,6 +150,12 @@ export default function App() {
     setTimeout(() => setBossHit(false), 600);
   }
 
+  function triggerConfetti() {
+    if (!themeConfig.animationsEnabled) return;
+    setConfettiKey(Date.now());
+    setTimeout(() => setConfettiKey(0), 1900);
+  }
+
   const squadTotalSaved = useMemo(() => (group ? getSquadApprovedTotal(group) : 0), [group]);
   const demonMaxHp = useMemo(
     () => (group ? getDemonMaxHp(group.members.length) : PERSONAL_TARGET),
@@ -158,23 +170,30 @@ export default function App() {
     [group, session]
   );
   const unlockedIds = new Set(unlockedMilestones.map((m) => m.id));
-  const unlockedThemes = useMemo<AppTheme[]>(() => {
-    const base: AppTheme[] = ['arcade'];
-    for (const m of unlockedMilestones) {
-      if (m.unlockedTheme) base.push(m.unlockedTheme);
-    }
-    return base;
-  }, [unlockedMilestones]);
 
   if (!session || !group) {
     return (
-      <AuthGate
-        onAuthenticated={(newSession) => {
-          saveSession(newSession);
-          setSession(newSession);
-          setGroup(getGroupByCode(newSession.groupCode));
-        }}
-      />
+      <>
+        <div className="bg-orbs" aria-hidden="true">
+          <div className="bg-orb bg-orb-1" />
+          <div className="bg-orb bg-orb-2" />
+        </div>
+        <AuthGate
+          onAuthenticated={(newSession) => {
+            saveSession(newSession);
+            setSession(newSession);
+            setGroup(getGroupByCode(newSession.groupCode));
+          }}
+          onOpenCustomizer={() => setShowCustomizer(true)}
+        />
+        {showCustomizer && (
+          <ThemeCustomizer
+            config={themeConfig}
+            onChange={setThemeConfig}
+            onClose={() => setShowCustomizer(false)}
+          />
+        )}
+      </>
     );
   }
 
@@ -258,6 +277,7 @@ export default function App() {
     if (!session || !canApproveContribution(c, session.email, adminEmail)) return;
 
     playCoinDropSound(soundEnabled);
+    triggerConfetti();
     if (!c.isTestRun) {
       setTimeout(() => playBossHitSound(soundEnabled), 90);
       triggerBossHit(c.amount);
@@ -366,7 +386,29 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <>
+      <div className="bg-orbs" aria-hidden="true">
+        <div className="bg-orb bg-orb-1" />
+        <div className="bg-orb bg-orb-2" />
+      </div>
+
+      {confettiKey > 0 && (
+        <div className="confetti-layer" key={confettiKey} aria-hidden="true">
+          {Array.from({ length: 24 }).map((_, i) => (
+            <span
+              key={i}
+              className="confetti-piece"
+              style={{
+                left: `${(i * 4.1 + 2) % 98}%`,
+                background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+                animationDelay: `${(i % 6) * 0.06}s`,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="app-shell">
       {/* Top Bar */}
       <header className="topbar">
         <div className="brand">
@@ -395,14 +437,8 @@ export default function App() {
             <Copy size={14} /> Code: {group.code} {copiedCode ? '(Copied!)' : ''}
           </button>
 
-          <button
-            className="pill-btn"
-            onClick={() => {
-              const idx = unlockedThemes.indexOf(theme);
-              setTheme(unlockedThemes[(idx + 1) % unlockedThemes.length]);
-            }}
-          >
-            <Palette size={15} /> {THEME_LABELS[theme]}
+          <button className="pill-btn" onClick={() => setShowCustomizer(true)}>
+            <Palette size={15} /> Customize
           </button>
 
           <button className="pill-btn" onClick={() => setSoundEnabled((s) => !s)}>
@@ -983,17 +1019,6 @@ export default function App() {
               Reward: {activeLootModal.rewardPerk}
             </div>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              {activeLootModal.unlockedTheme && (
-                <button
-                  className="pill-btn active"
-                  onClick={() => {
-                    setTheme(activeLootModal.unlockedTheme!);
-                    setActiveLootModal(null);
-                  }}
-                >
-                  <Sparkles size={15} /> Equip {THEME_LABELS[activeLootModal.unlockedTheme]}
-                </button>
-              )}
               <button className="pill-btn" onClick={() => setActiveLootModal(null)}>
                 Awesome!
               </button>
@@ -1001,6 +1026,15 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {showCustomizer && (
+        <ThemeCustomizer
+          config={themeConfig}
+          onChange={setThemeConfig}
+          onClose={() => setShowCustomizer(false)}
+        />
+      )}
     </div>
+    </>
   );
 }

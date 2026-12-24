@@ -1,4 +1,16 @@
-export type AppTheme = 'arcade' | 'mint' | 'sunset' | 'gold';
+export type AppTheme = 'cloud' | 'mint' | 'peach' | 'lavender' | 'sky' | 'sand';
+
+export type CardStyle = 'paper' | 'glass';
+
+export interface ThemeCustomization {
+  preset: AppTheme;
+  bg1: string;
+  bg2: string;
+  accent: string;
+  accent2: string;
+  cardStyle: CardStyle;
+  animationsEnabled: boolean;
+}
 
 export type GoalPreset = 'goa' | 'dinner' | 'concert' | 'stash';
 
