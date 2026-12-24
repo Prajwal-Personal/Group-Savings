@@ -28,6 +28,8 @@ export interface GroupMember {
   color: string;
   streak: number;
   missedDay: boolean;
+  shieldDays?: number[];
+  lastNudgeDay?: number;
   nudgedToday: boolean;
   cheeredToday: boolean;
 }

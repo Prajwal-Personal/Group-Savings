@@ -12,7 +12,7 @@ export const MILESTONES: LootMilestone[] = [
     requiredTiles: 10,
     requiredAmount: 110,
     rewardBadge: '🔥 Warm-Up Complete',
-    rewardPerk: 'Unlocks Mint Ledger Theme',
+    rewardPerk: '10-day badge • Warm-Up Complete',
     unlockedTheme: 'mint',
   },
   {
@@ -22,7 +22,7 @@ export const MILESTONES: LootMilestone[] = [
     requiredTiles: 20,
     requiredAmount: 420,
     rewardBadge: '🛡️ Halfway Hero',
-    rewardPerk: 'Unlocks Peach Sunset Theme + Coffee Treat Pool Perk',
+    rewardPerk: '20-day badge • Halfway Hero',
     unlockedTheme: 'peach',
   },
   {
@@ -32,7 +32,7 @@ export const MILESTONES: LootMilestone[] = [
     requiredTiles: 31,
     requiredAmount: 992,
     rewardBadge: '👑 AP Master Trophy',
-    rewardPerk: '1.25x Next-Month Multiplier + Warm Sand Gold Theme',
+    rewardPerk: '31-day trophy • Challenge complete',
     unlockedTheme: 'sand',
   },
 ];
@@ -60,20 +60,24 @@ export function getDemonMaxHp(memberCount: number): number {
 }
 
 export function getApprovedContributions(group: GroupData): Contribution[] {
-  return group.contributions.filter((c) => c.status === 'approved' && !c.isTestRun);
+  const seen = new Set<string>();
+  return group.contributions.filter((c) => {
+    const key = c.memberEmail.toLowerCase() + '-' + c.dayIndex;
+    if (c.status !== 'approved' || c.isTestRun || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function getMemberApprovedContributions(group: GroupData, email: string): Contribution[] {
   const normalized = email.trim().toLowerCase();
-  return group.contributions.filter(
-    (c) => c.status === 'approved' && !c.isTestRun && c.memberEmail.toLowerCase() === normalized
-  );
+  return getApprovedContributions(group).filter((c) => c.memberEmail.toLowerCase() === normalized);
 }
 
 export function hasMemberPendingRequest(group: GroupData, email: string): boolean {
   const normalized = email.trim().toLowerCase();
   return group.contributions.some(
-    (c) => c.status === 'pending' && c.memberEmail.toLowerCase() === normalized
+    (c) => c.status === 'pending' && c.memberEmail.toLowerCase() === normalized,
   );
 }
 
@@ -81,16 +85,20 @@ export function getTileContributionStatus(
   group: GroupData,
   email: string,
   dayKey: string,
-  fallbackDayIndex?: number
+  fallbackDayIndex?: number,
 ): 'none' | 'pending' | 'approved' | 'rejected' {
   const normalized = email.trim().toLowerCase();
   // Contributions are prepended newest-first, so first match is the latest attempt
-  const match = group.contributions.find((c) => {
+  const matches = group.contributions.filter((c) => {
     if (c.memberEmail.toLowerCase() !== normalized) return false;
     if (c.dayKey) return c.dayKey === dayKey;
     return fallbackDayIndex !== undefined && !c.isTestRun && c.dayIndex === fallbackDayIndex;
   });
-  return match ? match.status : 'none';
+  return matches.some((c) => c.status === 'approved')
+    ? 'approved'
+    : matches.some((c) => c.status === 'pending')
+      ? 'pending'
+      : (matches[0]?.status ?? 'none');
 }
 
 export function getMemberApprovedTotal(group: GroupData, email: string): number {
@@ -156,7 +164,7 @@ export function isComputerAfter8PM(now: Date): boolean {
 export function canApproveContribution(
   contribution: Contribution,
   actorEmail: string,
-  adminEmail: string
+  adminEmail: string,
 ): boolean {
   if (contribution.status !== 'pending') return false;
   return actorEmail.trim().toLowerCase() === adminEmail.trim().toLowerCase();
@@ -182,5 +190,57 @@ export function getUnlockedMilestonesForMember(group: GroupData, email: string):
   const approved = getMemberApprovedContributions(group, email);
   const count = approved.length;
   const total = approved.reduce((sum, c) => sum + c.amount, 0);
-  return MILESTONES.filter((m) => count >= m.requiredTiles || total >= m.requiredAmount);
+  return MILESTONES.filter((m) => count >= m.requiredTiles && total >= m.requiredAmount);
+}
+
+export function canSubmit(group: GroupData, email: string, day: number, test: boolean, now: Date) {
+  const unlocked = test ? getUnlockedTestRunCountForDate(now) + 23 : getUnlockedDayCountForDate(now);
+  if (
+    !Number.isInteger(day) ||
+    day < (test ? 24 : 1) ||
+    day > unlocked ||
+    !group.members.some((m) => m.email === email) ||
+    hasMemberPendingRequest(group, email)
+  )
+    return false;
+  const status = getTileContributionStatus(
+    group,
+    email,
+    test ? 'test-2026-12-' + day : 'jan-' + day,
+    test ? undefined : day,
+  );
+  return status === 'none' || status === 'rejected';
+}
+
+// A missing day only breaks a streak once that calendar day has ended.
+export function withStreaks(group: GroupData, now: Date): GroupData {
+  const day = getUnlockedDayCountForDate(now);
+  const ongoing = now.getFullYear() === 2027 && now.getMonth() === 0;
+  const lastClosed = ongoing ? day - 1 : day;
+  const days = group.members.map(
+    (m) =>
+      new Set([
+        ...(m.shieldDays ?? []),
+        ...getMemberApprovedContributions(group, m.email).map((c) => c.dayIndex),
+      ]),
+  );
+  function streak(covered: (d: number) => boolean) {
+    const end = ongoing && covered(day) ? day : lastClosed;
+    let d = end;
+    while (d > 0 && covered(d)) d--;
+    return end - d;
+  }
+  return {
+    ...group,
+    groupStreak: streak((d) => days.every((set) => set.has(d))),
+    members: group.members.map((m, i) => ({
+      ...m,
+      streak: streak((d) => days[i].has(d)),
+      nudgedToday: m.lastNudgeDay === day,
+      missedDay:
+        lastClosed > 0 &&
+        !days[i].has(lastClosed) &&
+        getTileContributionStatus(group, m.email, 'jan-' + lastClosed, lastClosed) !== 'pending',
+    })),
+  };
 }

@@ -6,34 +6,15 @@ const SESSION_KEY = 'squadstash_session_2027_v2';
 const THEME_KEY = 'squadstash_theme_2027_v1';
 const SYNC_CHANNEL = 'squadstash_sync_2027_v2';
 
-// Purge any legacy v1 accounts/sessions so all previously created accounts are deleted
-const LEGACY_KEYS = [
-  'squadstash_groups_2027_v1',
-  'squadstash_session_2027_v1',
-  'squadstash_ap_v1',
-];
-
-function purgeLegacyStorage(): void {
-  try {
-    for (const key of LEGACY_KEYS) {
-      localStorage.removeItem(key);
-    }
-  } catch {
-    // Ignore
-  }
-}
-
-purgeLegacyStorage();
-
 const AVATARS = ['⚡', '🦊', '🐻', '🦉', '🐯', '🐼', '🦁', '🐙'];
 const COLORS = ['#10b981', '#0ea5e9', '#f59e0b', '#8b5cf6', '#ec4899', '#14b8a6'];
 
 export const DEFAULT_THEME_CONFIG: ThemeCustomization = {
   preset: 'cloud',
-  bg1: '#f0fdf4',
-  bg2: '#e0f2fe',
-  accent: '#10b981',
-  accent2: '#0ea5e9',
+  bg1: '#f7f6ff',
+  bg2: '#eeeaff',
+  accent: '#7046ed',
+  accent2: '#9664ff',
   cardStyle: 'glass',
   animationsEnabled: true,
 };
@@ -42,7 +23,22 @@ export function loadThemeConfig(): ThemeCustomization {
   try {
     const raw = localStorage.getItem(THEME_KEY);
     if (raw) {
-      return { ...DEFAULT_THEME_CONFIG, ...(JSON.parse(raw) as Partial<ThemeCustomization>) };
+      const saved = JSON.parse(raw);
+      if (
+        saved.preset === 'cloud' &&
+        saved.bg1 === '#f0fdf4' &&
+        saved.bg2 === '#e0f2fe' &&
+        saved.accent === '#10b981' &&
+        saved.accent2 === '#0ea5e9'
+      ) {
+        return {
+          ...saved,
+          ...DEFAULT_THEME_CONFIG,
+          cardStyle: saved.cardStyle,
+          animationsEnabled: saved.animationsEnabled,
+        };
+      }
+      return { ...DEFAULT_THEME_CONFIG, ...saved };
     }
   } catch {
     // Ignore
@@ -62,30 +58,26 @@ export function createSampleReceiptDataUrl(name: string, amount: number, dateLab
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="200" viewBox="0 0 360 200">
     <rect width="360" height="200" rx="14" fill="#f8fafc"/>
     <rect x="14" y="14" width="332" height="172" rx="10" fill="#ffffff" stroke="#10b981" stroke-width="2"/>
-    <text x="30" y="46" fill="#059669" font-family="sans-serif" font-size="14" font-weight="bold">✓ UPI PAYMENT SUCCESSFUL</text>
+    <text x="30" y="46" fill="#059669" font-family="sans-serif" font-size="14" font-weight="bold">PRACTICE ONLY • NO PAYMENT</text>
     <text x="30" y="90" fill="#0f172a" font-family="sans-serif" font-size="30" font-weight="bold">₹${amount}.00</text>
-    <text x="30" y="122" fill="#475569" font-family="sans-serif" font-size="13">Paid by: ${name}</text>
+    <text x="30" y="122" fill="#475569" font-family="sans-serif" font-size="13">Member: ${name.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text>
     <text x="30" y="144" fill="#475569" font-family="sans-serif" font-size="13">To: SquadStash Pot • ${dateLabel}</text>
-    <text x="30" y="168" fill="#64748b" font-family="monospace" font-size="11">UTR: 7021${Math.floor(100000 + Math.random() * 900000)}</text>
+    <text x="30" y="168" fill="#64748b" font-family="monospace" font-size="11">Sample receipt • Test run only</text>
   </svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 export function loadAllGroups(): Record<string, GroupData> {
-  try {
-    const raw = localStorage.getItem(GROUPS_KEY);
-    if (raw) {
-      return JSON.parse(raw) as Record<string, GroupData>;
-    }
-  } catch {
-    // Fallback
-  }
-  return {};
+  const raw = localStorage.getItem(GROUPS_KEY);
+  if (!raw) return {};
+  const groups = JSON.parse(raw);
+  if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw Error('Invalid group data');
+  return groups;
 }
 
 export function saveAllGroups(groups: Record<string, GroupData>): void {
+  localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
   try {
-    localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
     if (typeof BroadcastChannel !== 'undefined') {
       const ch = new BroadcastChannel(SYNC_CHANNEL);
       ch.postMessage({ type: 'GROUPS_UPDATED', timestamp: Date.now() });
@@ -97,8 +89,18 @@ export function saveAllGroups(groups: Record<string, GroupData>): void {
 }
 
 export function getGroupByCode(code: string): GroupData | null {
-  const groups = loadAllGroups();
-  return groups[code.trim().toUpperCase()] ?? null;
+  try {
+    const group = loadAllGroups()[code.trim().toUpperCase()];
+    if (
+      !group ||
+      ![group.members, group.feed, group.contributions, group.dailySchedule].every(Array.isArray) ||
+      group.dailySchedule.length !== 31
+    )
+      return null;
+    return group;
+  } catch {
+    return null;
+  }
 }
 
 export function saveGroup(group: GroupData): void {
@@ -121,9 +123,14 @@ export function createGroupWithMember(
   groupName: string,
   goalName: string,
   creatorName: string,
-  creatorEmail: string
+  creatorEmail: string,
 ): GroupData {
-  const code = generateGroupCode(groupName);
+  const groups = loadAllGroups();
+  let code = generateGroupCode(groupName);
+  for (let i = 0; groups[code]; i++) {
+    if (i >= 32) throw Error('No free code');
+    code = generateGroupCode(groupName);
+  }
   const member: GroupMember = {
     email: creatorEmail.trim().toLowerCase(),
     name: creatorName.trim(),
@@ -165,31 +172,20 @@ export function createGroupWithMember(
 export function joinGroupWithCode(
   code: string,
   memberName: string,
-  memberEmail: string
+  memberEmail: string,
 ): { group: GroupData | null; error?: string } {
   const normalizedCode = code.trim().toUpperCase();
   const group = getGroupByCode(normalizedCode);
   if (!group) {
     return {
       group: null,
-      error: `No group found with code "${normalizedCode}". Create a new group or check the code with your Group Admin.`,
+      error: `Code not found. Use the browser where this group was created.`,
     };
   }
 
   const normalizedEmail = memberEmail.trim().toLowerCase();
   const existing = group.members.find((m) => m.email.toLowerCase() === normalizedEmail);
-  if (existing) {
-    const updatedGroup: GroupData = {
-      ...group,
-      members: group.members.map((m) =>
-        m.email.toLowerCase() === normalizedEmail
-          ? { ...m, name: memberName.trim() || m.name }
-          : m
-      ),
-    };
-    saveGroup(updatedGroup);
-    return { group: updatedGroup };
-  }
+  if (existing) return { group };
 
   const idx = group.members.length;
   const newMember: GroupMember = {
@@ -225,7 +221,12 @@ export function joinGroupWithCode(
 export function loadSession(): UserSession | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as UserSession) : null;
+    const session = raw && JSON.parse(raw);
+    return session &&
+      typeof session.email === 'string' &&
+      getGroupByCode(session.groupCode)?.members.some((m) => m.email === session.email)
+      ? session
+      : null;
   } catch {
     return null;
   }
@@ -245,7 +246,7 @@ export function saveSession(session: UserSession | null): void {
 
 export function subscribeToGroupSync(onUpdate: () => void): () => void {
   const handleStorage = (e: StorageEvent) => {
-    if (e.key === GROUPS_KEY) {
+    if (!e.key || e.key === GROUPS_KEY) {
       onUpdate();
     }
   };

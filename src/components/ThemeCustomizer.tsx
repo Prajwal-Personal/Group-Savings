@@ -17,7 +17,7 @@ const PRESETS: {
   accent: string;
   accent2: string;
 }[] = [
-  { id: 'cloud', label: 'Cloud Mint', isDark: false, bg1: '#f0fdf4', bg2: '#e0f2fe', accent: '#10b981', accent2: '#0ea5e9' },
+  { id: 'cloud', label: 'Iris', isDark: false, bg1: '#f7f6ff', bg2: '#eeeaff', accent: '#7046ed', accent2: '#9664ff' },
   { id: 'mint', label: 'Fresh Emerald', isDark: false, bg1: '#ecfdf5', bg2: '#d1fae5', accent: '#059669', accent2: '#14b8a6' },
   { id: 'peach', label: 'Peach Sunset', isDark: false, bg1: '#fff7ed', bg2: '#fce7f3', accent: '#f97316', accent2: '#ec4899' },
   { id: 'lavender', label: 'Lavender Mist', isDark: false, bg1: '#f5f3ff', bg2: '#ede9fe', accent: '#7c3aed', accent2: '#6366f1' },

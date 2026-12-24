@@ -1,5 +1,19 @@
-import { useState } from 'react';
-import { KeyRound, LogIn, Palette, PlusCircle } from 'lucide-react';
+import { useRef, useState } from 'react';
+import {
+  ArrowRight,
+  CircleHelp,
+  Gamepad2,
+  KeyRound,
+  Mail,
+  Palette,
+  PiggyBank,
+  PlusCircle,
+  Target,
+  UserRound,
+  UsersRound,
+  X,
+  Monitor,
+} from 'lucide-react';
 import { UserSession } from '../types';
 import { createGroupWithMember, joinGroupWithCode } from '../utils/groupSync';
 
@@ -9,175 +23,211 @@ interface AuthGateProps {
 }
 
 export function AuthGate({ onAuthenticated, onOpenCustomizer }: AuthGateProps) {
-  const [tab, setTab] = useState<'create' | 'join'>('create');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [groupCode, setGroupCode] = useState('');
-  const [groupName, setGroupName] = useState('');
-  const [goalName, setGoalName] = useState('Goa Trip Fund');
-  const [error, setError] = useState<string | null>(null);
+  const [create, setCreate] = useState(true);
+  const [error, setError] = useState('');
+  const help = useRef<HTMLDialogElement>(null);
+  const start = useRef(0);
+  function switchMode(next: boolean) {
+    setCreate(next);
+    setError('');
+  }
 
-  function handleSubmit(e: React.FormEvent) {
+  function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setError(null);
-
-    if (!name.trim() || !email.trim() || !email.includes('@')) {
-      setError('Please enter your valid Name and Email.');
-      return;
+    const data = new FormData(e.currentTarget);
+    const field = (key: string) => String(data.get(key) ?? '').trim();
+    const name = field('name'),
+      email = field('email').toLowerCase();
+    if (!name || !email || !field(create ? 'group' : 'code'))
+      return setError('Please fill in all required fields.');
+    try {
+      const result = create
+        ? { group: createGroupWithMember(field('group'), field('goal'), name, email), error: '' }
+        : joinGroupWithCode(field('code'), name, email);
+      if (!result.group) return setError(result.error || 'Unable to join.');
+      const profile = result.group.members.find((m) => m.email === email)!;
+      onAuthenticated({ name: profile.name, email, groupCode: result.group.code });
+    } catch {
+      setError('Could not save your group. Check available browser storage and try again.');
     }
-
-    if (tab === 'create') {
-      if (!groupName.trim()) {
-        setError('Please enter a Group Name.');
-        return;
-      }
-      const created = createGroupWithMember(groupName, goalName, name, email);
-      onAuthenticated({
-        name: name.trim(),
-        email: email.trim().toLowerCase(),
-        groupCode: created.code,
-      });
-      return;
-    }
-
-    if (!groupCode.trim()) {
-      setError('Please enter a Group Code.');
-      return;
-    }
-    const { group, error: joinErr } = joinGroupWithCode(groupCode, name, email);
-    if (!group || joinErr) {
-      setError(joinErr ?? 'Unable to join group.');
-      return;
-    }
-
-    onAuthenticated({
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      groupCode: group.code,
-    });
   }
 
   return (
-    <div className="auth-shell">
-      <div className="auth-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 18 }}>
-          <div className="brand">
-            <div className="brand-badge">₹</div>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '1.35rem' }}>SquadStash 2027</h1>
-              <div className="brand-sub">
-                Dec 24–31 Test Runs • Jan 1–31, 2027 • INR
-              </div>
-            </div>
+    <div className="welcome">
+      <header>
+        <div className="wordmark">
+          <span>
+            <PiggyBank size={27} />
+          </span>
+          SquadStash
+        </div>
+        <button className="help" onClick={() => help.current?.showModal()}>
+          <CircleHelp size={18} />
+          How it works
+        </button>
+        <button
+          className="palette"
+          title="Customize theme"
+          aria-label="Customize theme"
+          onClick={onOpenCustomizer}
+        >
+          <Palette size={21} />
+        </button>
+      </header>
+      <main>
+        <section className="pitch">
+          <div className="season">
+            <Gamepad2 size={19} /> January 2027 challenge
           </div>
-
-          <button type="button" className="pill-btn" onClick={onOpenCustomizer} title="Customize light colors">
-            <Palette size={15} /> Colors
-          </button>
-        </div>
-
-        <div className="mode-tabs" style={{ gridTemplateColumns: '1fr 1fr', marginBottom: 16 }}>
-          <button
-            type="button"
-            className={`mode-tab ${tab === 'create' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('create');
-              setError(null);
+          <h1>
+            Save together.
+            <br />
+            <em>
+              Win together.
+              <svg aria-hidden="true" viewBox="0 0 300 18">
+                <path fill="#ffbe35" d="M2 13Q112 -9 296 9Q306 14 289 14Q160 5 7 18Q-2 18 2 13" />
+              </svg>
+            </em>
+          </h1>
+          <p>
+            Turn daily savings into a 31-day squad challenge. Beat the boss, unlock rewards and save ₹992
+            each.
+          </p>
+          <img
+            src="/island.webp"
+            width="1180"
+            height="657"
+            alt="Piggy bank in sunglasses on a tiny holiday island"
+          />
+        </section>
+        <section className="auth-card">
+          <h2>Get started</h2>
+          <p>Create a new group or join your squad.</p>
+          <div
+            className="switcher"
+            onTouchStart={(e) => (start.current = e.touches[0].clientX)}
+            onTouchEnd={(e) => {
+              const dx = e.changedTouches[0].clientX - start.current;
+              if (Math.abs(dx) > 55) switchMode(dx > 0);
             }}
           >
-            <div className="mode-tab-title">
-              <PlusCircle size={15} /> Create Group
-            </div>
-            <div className="mode-tab-desc">You become Group Admin</div>
-          </button>
-
-          <button
-            type="button"
-            className={`mode-tab ${tab === 'join' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('join');
-              setError(null);
-            }}
-          >
-            <div className="mode-tab-title">
-              <KeyRound size={15} /> Join via Code
-            </div>
-            <div className="mode-tab-desc">Enter your squad&apos;s code</div>
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="auth-form">
-          <label className="field-label">
-            Your Name
-            <input
-              className="field-input"
-              type="text"
-              placeholder="e.g., Aarav Sharma"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </label>
-
-          <label className="field-label">
-            Your Email
-            <input
-              className="field-input"
-              type="email"
-              placeholder="e.g., aarav@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </label>
-
-          {tab === 'join' ? (
+            <button aria-pressed={create} onClick={() => switchMode(true)}>
+              <PlusCircle />
+              Create group
+            </button>
+            <button aria-pressed={!create} onClick={() => switchMode(false)}>
+              <KeyRound />
+              Join with code
+            </button>
+          </div>
+          <form className="auth-form" onSubmit={submit} onChange={() => setError('')}>
             <label className="field-label">
-              Group Code
-              <input
-                className="field-input"
-                type="text"
-                placeholder="e.g., GOA1234"
-                value={groupCode}
-                onChange={(e) => setGroupCode(e.target.value.toUpperCase())}
-                required
-              />
-            </label>
-          ) : (
-            <>
-              <label className="field-label">
-                Group Name
+              Your name
+              <span>
+                <UserRound />
                 <input
                   className="field-input"
-                  type="text"
-                  placeholder="e.g., Goa 2027 Squad"
-                  value={groupName}
-                  onChange={(e) => setGroupName(e.target.value)}
+                  name="name"
+                  autoComplete="name"
+                  maxLength={50}
                   required
+                  placeholder="Aarav Sharma"
                 />
-              </label>
-
-              <label className="field-label">
-                Shared Goal / Pot Name
+              </span>
+            </label>
+            <label className="field-label">
+              Email address
+              <span>
+                <Mail />
                 <input
                   className="field-input"
-                  type="text"
-                  placeholder="e.g., Goa Trip Fund"
-                  value={goalName}
-                  onChange={(e) => setGoalName(e.target.value)}
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  maxLength={160}
+                  required
+                  placeholder="aarav@example.com"
                 />
-              </label>
-            </>
-          )}
-
-          {error && <div className="auth-error">{error}</div>}
-
-          <button type="submit" className="primary-btn">
-            <LogIn size={16} />
-            {tab === 'create' ? 'Create Group & Get Code' : 'Login & Join Group'}
-          </button>
-        </form>
-      </div>
+              </span>
+            </label>
+            <label hidden={!create} className="field-label">
+              Group name
+              <span>
+                <UsersRound />
+                <input
+                  className="field-input"
+                  name="group"
+                  maxLength={60}
+                  disabled={!create}
+                  required
+                  placeholder="Weekend Warriors"
+                />
+              </span>
+            </label>
+            <label hidden={!create} className="field-label">
+              Savings goal
+              <span>
+                <Target />
+                <input
+                  className="field-input"
+                  name="goal"
+                  maxLength={60}
+                  disabled={!create}
+                  placeholder="Goa Trip Fund"
+                />
+              </span>
+            </label>
+            <label hidden={create} className="field-label">
+              Group code
+              <span>
+                <KeyRound />
+                <input
+                  className="field-input"
+                  name="code"
+                  disabled={create}
+                  required
+                  maxLength={16}
+                  placeholder="GOA1234"
+                />
+              </span>
+            </label>
+            {error && (
+              <div role="alert" className="auth-error">
+                {error}
+              </div>
+            )}
+            <button className="primary-btn">
+              {create ? 'Create group & get code' : 'Join group'} <ArrowRight size={20} />
+            </button>
+          </form>
+          <small>
+            <Monitor size={15} />
+            Groups and codes stay in this browser.
+          </small>
+        </section>
+      </main>
+      <dialog ref={help} className="modal-card guide">
+        <button className="pill-btn" aria-label="Close" onClick={() => help.current?.close()}>
+          <X size={18} />
+        </button>
+        <h2>How it works</h2>
+        <h3>1. Gather your squad</h3>
+        <p>
+          Create a group and keep its code. Switch profiles with the code and email on this browser.
+          Anyone with access to this browser can access local data. Clearing it removes your groups.
+        </p>
+        <h3>2. Save a little each day</h3>
+        <p>
+          Practice December 24–31, 2026. In January 2027, a new amount between ₹2 and ₹62 opens each day.
+          Catch up anytime. Save outside the app and submit a cropped screenshot with sensitive details
+          hidden.
+        </p>
+        <h3>3. Beat the boss</h3>
+        <p>
+          The creator reviews each submission, including their own. Every approved January rupee removes
+          one health point. Earn badges at 10, 20 and 31 approved days.
+        </p>
+      </dialog>
     </div>
   );
 }
